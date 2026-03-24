@@ -1,0 +1,1106 @@
+
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Dependency Drawing - Visualisation des Dépendances</title>
+    <meta name="description" content="Visualisez rapidement l'instabilité entre les composants d'un système. Assurez-vous que les dépendances sont stables." />
+    <meta name="robots" content="index, follow" />
+    <meta property="og:title" content="Dependency Drawing - Visualisation des Dépendances Stables" />
+    <meta property="og:description" content="Un outil pour visualiser l'instabilité des composants d'un système et garantir des dépendances stables." />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <style>
+      body { font-family: 'Inter', system-ui, sans-serif; }
+
+      /* Legend dots */
+      .leg-dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; border: 1.5px solid; }
+      .leg-dot-none   { background: #f1f5f9; border-color: #94a3b8; }
+      .leg-dot-low    { background: #dcfce7; border-color: #4ade80; }
+      .leg-dot-medium { background: #fef9c3; border-color: #facc15; }
+      .leg-dot-high   { background: #fee2e2; border-color: #fca5a5; }
+      .leg-edge       { background: #fca5a5; width: 20px; height: 2.5px; border-radius: 2px; flex-shrink: 0; }
+
+      #cy {
+        position: absolute;
+        inset: 0;
+        background-color: #f8fafc;
+        background-image: radial-gradient(circle, #cbd5e1 1px, transparent 1px);
+        background-size: 28px 28px;
+      }
+
+      #empty-state {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        color: #9ca3af;
+        pointer-events: none;
+        transition: opacity 0.2s;
+      }
+
+      #node-tooltip {
+        position: absolute;
+        background: #1e293b;
+        color: #e2e8f0;
+        padding: 5px 10px;
+        border-radius: 6px;
+        font-size: 11.5px;
+        font-weight: 500;
+        letter-spacing: 0.02em;
+        pointer-events: none;
+        display: none;
+        z-index: 20;
+        white-space: nowrap;
+        box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+      }
+
+      #status-bar {
+        transition: background 0.2s, color 0.2s, border-color 0.2s;
+      }
+      #status-bar.mode-connect {
+        background: #eff6ff;
+        border-color: #bfdbfe;
+        color: #1d4ed8;
+      }
+      #status-bar.mode-success {
+        background: #f0fdf4;
+        border-color: #bbf7d0;
+        color: #15803d;
+      }
+      #status-bar.mode-warning {
+        background: #fff7ed;
+        border-color: #fed7aa;
+        color: #c2410c;
+      }
+
+      .toolbar-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 5px 12px;
+        font-size: 12.5px;
+        font-weight: 500;
+        border-radius: 7px;
+        border: 1px solid #e2e8f0;
+        background: white;
+        color: #475569;
+        cursor: pointer;
+        transition: background 0.15s, border-color 0.15s, color 0.15s;
+        user-select: none;
+        box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+      }
+      .toolbar-btn:hover { background: #f8fafc; border-color: #cbd5e1; color: #334155; }
+      .toolbar-btn:active { background: #f1f5f9; }
+      .toolbar-btn.danger:hover { background: #fff1f2; border-color: #fecdd3; color: #be123c; }
+      .toolbar-btn svg { width: 13px; height: 13px; opacity: 0.75; }
+
+      /* Learn More Modal */
+      #learn-modal {
+        display: none;
+        position: fixed;
+        inset: 0;
+        z-index: 1000;
+        background: rgba(15, 23, 42, 0.6);
+        backdrop-filter: blur(4px);
+        align-items: center;
+        justify-content: center;
+        padding: 1rem;
+      }
+      #learn-modal.open { display: flex; }
+      #learn-modal-box {
+        background: #fff;
+        border-radius: 16px;
+        width: 100%;
+        max-width: 720px;
+        max-height: 90vh;
+        overflow-y: auto;
+        box-shadow: 0 25px 60px rgba(0,0,0,0.25);
+        animation: modal-in 0.2s ease;
+      }
+      @keyframes modal-in {
+        from { opacity: 0; transform: translateY(12px) scale(0.98); }
+        to   { opacity: 1; transform: translateY(0) scale(1); }
+      }
+      .learn-section {
+        border-bottom: 1px solid #f1f5f9;
+        padding: 1.5rem 1.75rem;
+      }
+      .learn-section:last-child { border-bottom: none; }
+      .learn-tag {
+        display: inline-block;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        padding: 2px 8px;
+        border-radius: 4px;
+        margin-bottom: 0.5rem;
+      }
+    </style>
+  </head>
+
+  <body class="bg-slate-100 min-h-screen flex flex-col">
+
+    <!-- Navbar -->
+    <nav class="bg-gradient-to-r from-slate-800 to-slate-900 px-5 py-3 shadow-md">
+      <div class="flex items-center gap-2.5">
+        <svg class="w-5 h-5 text-indigo-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="5" cy="12" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="19" cy="19" r="2"/><line x1="7" y1="11.5" x2="17" y2="6.5"/><line x1="7" y1="12.5" x2="17" y2="17.5"/></svg>
+        <span class="font-semibold text-white text-base tracking-tight">Dependency Drawing</span>
+      </div>
+    </nav>
+
+    <!-- Main -->
+    <main class="flex flex-col md:flex-row flex-1 p-4 gap-4 overflow-hidden">
+
+      <!-- Sidebar -->
+      <aside class="w-full md:w-64 lg:w-56 flex flex-col gap-3 overflow-y-auto shrink-0">
+
+        <!-- Info -->
+        <div class="bg-white rounded-xl shadow-sm border border-slate-100 p-4 text-sm text-slate-600">
+          <h2 class="font-semibold text-slate-800 mb-1.5">Stable Dependencies Principle</h2>
+          <p class="leading-relaxed">Un composant <strong>stable</strong> ne doit jamais dépendre d'un composant <strong>instable</strong>. Les flèches roses indiquent des violations.</p>
+          <button onclick="document.getElementById('learn-modal').classList.add('open')"
+            class="text-indigo-500 hover:text-indigo-700 text-xs mt-2 inline-flex items-center gap-1 font-medium transition-colors">
+            En savoir plus
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" class="w-3 h-3"><path d="M3 8h10M9 4l4 4-4 4"/></svg>
+          </button>
+        </div>
+
+        <!-- Legend -->
+        <div class="bg-white rounded-xl shadow-sm border border-slate-100 p-4">
+          <h3 class="font-semibold text-sm text-slate-700 mb-2.5">Légende</h3>
+          <div class="space-y-2 text-sm text-gray-600">
+            <div class="flex items-center gap-2.5"><div class="leg-dot leg-dot-none"></div><span>Non connecté</span></div>
+            <div class="flex items-center gap-2.5"><div class="leg-dot leg-dot-low"></div><span>Stable (≤ 0.4)</span></div>
+            <div class="flex items-center gap-2.5"><div class="leg-dot leg-dot-medium"></div><span>Intermédiaire (≤ 0.8)</span></div>
+            <div class="flex items-center gap-2.5"><div class="leg-dot leg-dot-high"></div><span>Instable (&gt; 0.8)</span></div>
+            <div class="flex items-center gap-2.5"><div class="leg-edge"></div><span>Dépendance instable</span></div>
+            <div class="flex items-center gap-2.5">
+              <div style="width:20px;height:2.5px;flex-shrink:0;background:repeating-linear-gradient(90deg,#f97316 0,#f97316 4px,transparent 4px,transparent 7px)"></div>
+              <span>Cycle de dépendances</span>
+            </div>
+            <div class="flex items-center gap-2.5">
+              <div style="width:14px;height:14px;flex-shrink:0;border:1.5px dashed #a5b4fc;border-radius:3px;background:#eef2ff"></div>
+              <span>Composant groupé</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Selected node input -->
+        <div class="bg-white rounded-xl shadow-sm border border-slate-100 p-4">
+          <label for="node-name-input" class="block text-sm font-medium text-slate-700 mb-1.5">Nœud sélectionné</label>
+          <input type="text" id="node-name-input"
+            class="w-full border border-gray-300 rounded-md px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 focus:border-transparent disabled:bg-gray-50 disabled:text-gray-400 disabled:cursor-not-allowed"
+            placeholder="Sélectionnez un nœud…" disabled />
+          <p id="input-hint" class="text-xs text-gray-400 mt-1.5 hidden">↩ Entrée pour confirmer · Échap pour annuler</p>
+        </div>
+
+        <!-- Keyboard shortcuts -->
+        <div class="bg-white rounded-xl shadow-sm border border-slate-100 p-4 text-xs">
+          <h3 class="font-semibold text-slate-700 text-sm mb-2.5">Raccourcis</h3>
+          <div class="space-y-1.5 text-gray-500">
+            <div class="flex justify-between gap-2"><span>Double-clic canvas</span><span class="font-mono bg-gray-100 px-1.5 py-0.5 rounded text-gray-600">+ Nœud</span></div>
+            <div class="flex justify-between gap-2"><span>Clic gauche</span><span class="font-mono bg-gray-100 px-1.5 py-0.5 rounded text-gray-600">Sélectionner</span></div>
+            <div class="flex justify-between gap-2"><span>Clic droit → nœud</span><span class="font-mono bg-gray-100 px-1.5 py-0.5 rounded text-gray-600">Connecter</span></div>
+            <div class="flex justify-between gap-2"><span>Clic droit → arête</span><span class="font-mono bg-gray-100 px-1.5 py-0.5 rounded text-gray-600">Supprimer</span></div>
+            <div class="flex justify-between gap-2"><span>Suppr / ←</span><span class="font-mono bg-gray-100 px-1.5 py-0.5 rounded text-gray-600">Suppr. nœud</span></div>
+            <div class="flex justify-between gap-2"><span>Entrée</span><span class="font-mono bg-gray-100 px-1.5 py-0.5 rounded text-gray-600">Confirmer nom</span></div>
+            <div class="flex justify-between gap-2"><span>Échap</span><span class="font-mono bg-gray-100 px-1.5 py-0.5 rounded text-gray-600">Désélectionner</span></div>
+            <div class="flex justify-between gap-2"><span>Shift+clic</span><span class="font-mono bg-gray-100 px-1.5 py-0.5 rounded text-gray-600">Sél. groupe</span></div>
+            <div class="flex justify-between gap-2"><span>Ctrl+G</span><span class="font-mono bg-gray-100 px-1.5 py-0.5 rounded text-gray-600">Grouper</span></div>
+          </div>
+        </div>
+
+      </aside>
+
+      <!-- Graph area -->
+      <div class="flex-1 flex flex-col gap-2 min-h-[55vh] md:min-h-0 overflow-hidden">
+
+        <!-- Toolbar -->
+        <div class="flex gap-1.5 flex-wrap items-center">
+          <button id="btn-add-node" class="toolbar-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+            Ajouter
+          </button>
+          <button id="btn-fit" class="toolbar-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+            Ajuster
+          </button>
+          <div class="w-px h-4 bg-slate-200 self-center mx-0.5"></div>
+          <button id="btn-group" class="toolbar-btn" style="opacity:0.4" title="Shift+clic sur les nœuds à regrouper, puis cliquer ici (ou Ctrl+G)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="3"/><rect x="5" y="7" width="5" height="4" rx="1"/><rect x="14" y="7" width="5" height="4" rx="1"/><rect x="5" y="14" width="5" height="4" rx="1"/></svg>
+            <span id="btn-group-text">Grouper</span>
+          </button>
+          <button id="btn-ungroup" class="toolbar-btn" style="display:none" title="Dissoudre le groupe sélectionné">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="3" stroke-dasharray="4 2"/><rect x="5" y="7" width="5" height="4" rx="1"/><rect x="14" y="7" width="5" height="4" rx="1"/></svg>
+            Dégrouper
+          </button>
+          <div class="w-px h-4 bg-slate-200 self-center mx-0.5"></div>
+          <button id="btn-save" class="toolbar-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+            Sauvegarder
+          </button>
+          <button id="btn-load" class="toolbar-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3.5"/></svg>
+            Restaurer
+          </button>
+          <button id="btn-clear" class="toolbar-btn danger ml-auto">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+            Effacer tout
+          </button>
+        </div>
+
+        <!-- Graph container -->
+        <div class="relative flex-1 rounded-xl border border-slate-200 overflow-hidden shadow-md">
+          <section id="cy"></section>
+          <div id="empty-state">
+            <svg class="w-10 h-10 opacity-25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+            <p class="text-sm font-medium opacity-60">Double-cliquez pour ajouter un nœud</p>
+            <p class="text-xs opacity-40">ou utilisez le bouton "Ajouter" ci-dessus</p>
+          </div>
+          <div id="node-tooltip"></div>
+        </div>
+
+        <!-- Status bar -->
+        <div id="status-bar" class="text-xs text-gray-500 px-3 py-1.5 bg-white border border-gray-200 rounded-md leading-none">
+          Prêt · Double-cliquez sur le canvas pour commencer
+        </div>
+
+      </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="bg-slate-900 text-slate-400 text-center py-3 text-xs shrink-0">
+      Made by <a href="https://degracia-mathieu.fr/" class="text-blue-400 hover:underline" target="_blank" rel="noopener noreferrer">me</a> and some ☕
+    </footer>
+
+    <script src="https://unpkg.com/cytoscape@3.28.0/dist/cytoscape.min.js"></script>
+
+    <script>
+      (function () {
+        document.addEventListener('DOMContentLoaded', function () {
+
+          // ─── Cytoscape init ──────────────────────────────────────────────
+
+          const cy = cytoscape({
+            container: document.getElementById('cy'),
+            elements: [],
+            style: [
+              {
+                selector: 'node',
+                style: {
+                  shape: 'roundrectangle',
+                  label: (ele) => ele.data('id'),
+                  color: '#475569',
+                  'font-size': '12.5px',
+                  'font-weight': '600',
+                  'font-family': '"Inter", "Segoe UI", system-ui, sans-serif',
+                  'letter-spacing': '0.01em',
+                  'text-outline-width': 2.5,
+                  'text-outline-color': '#f1f5f9',
+                  'text-valign': 'center',
+                  'text-halign': 'center',
+                  'text-wrap': 'wrap',
+                  'text-max-width': '130px',
+                  'line-height': 1.4,
+                  padding: '13px',
+                  width: 'label',
+                  height: 'label',
+                  'min-width': '80px',
+                  'min-height': '38px',
+                  'background-color': '#f1f5f9',
+                  'border-width': 1.5,
+                  'border-color': '#94a3b8',
+                  'shadow-blur': 10,
+                  'shadow-color': '#64748b',
+                  'shadow-offset-x': 0,
+                  'shadow-offset-y': 3,
+                  'shadow-opacity': 0.18,
+                }
+              },
+              {
+                selector: 'edge',
+                style: {
+                  width: 2,
+                  'line-color': '#94a3b8',
+                  'target-arrow-color': '#94a3b8',
+                  'target-arrow-shape': 'triangle',
+                  'curve-style': 'bezier',
+                  opacity: 0.9
+                }
+              },
+              {
+                selector: ':parent',
+                style: {
+                  shape: 'roundrectangle',
+                  'background-color': '#eef2ff',
+                  'background-opacity': 0.55,
+                  'border-color': '#a5b4fc',
+                  'border-width': 2,
+                  'border-style': 'dashed',
+                  label: ele => ele.data('id'),
+                  'text-valign': 'top',
+                  'text-halign': 'center',
+                  'font-size': '11px',
+                  'font-weight': '700',
+                  'font-family': '"Inter", system-ui, sans-serif',
+                  'color': '#4338ca',
+                  'text-outline-width': 0,
+                  padding: '26px',
+                }
+              }
+            ],
+            layout: { name: 'preset' },
+            zoom: 2.0,
+            zoomingEnabled: true
+          });
+
+          // ─── UI elements ─────────────────────────────────────────────────
+
+          const input      = document.getElementById('node-name-input');
+          const inputHint  = document.getElementById('input-hint');
+          const emptyState = document.getElementById('empty-state');
+          const statusBar  = document.getElementById('status-bar');
+          const tooltip    = document.getElementById('node-tooltip');
+
+          // ─── Status bar ──────────────────────────────────────────────────
+
+          let statusResetTimer;
+          function setStatus(msg, mode = '') {
+            clearTimeout(statusResetTimer);
+            statusBar.textContent = msg;
+            statusBar.className = 'text-xs px-3 py-1.5 bg-white border border-gray-200 rounded-md leading-none';
+            if (mode === 'connect')  statusBar.classList.add('mode-connect');
+            if (mode === 'success')  statusBar.classList.add('mode-success');
+            if (mode === 'warning')  statusBar.classList.add('mode-warning');
+          }
+          function setStatusTemp(msg, mode = '', duration = 2000) {
+            setStatus(msg, mode);
+            statusResetTimer = setTimeout(() => updateStatus(), duration);
+          }
+          function updateStatus() {
+            const sel = getSelectedNode();
+            if (sel) {
+              setStatus(`"${sel.data('id')}" sélectionné · Clic droit sur un autre nœud pour connecter`, 'connect');
+              return;
+            }
+            const cycles = findCycleSCCs();
+            if (cycles.length > 0) {
+              const nodeCount = new Set(cycles.flat()).size;
+              const plural = cycles.length > 1 ? 's' : '';
+              setStatus(`⚠ ${cycles.length} cycle${plural} détecté${plural} · ${nodeCount} nœuds impliqués`, 'warning');
+            } else {
+              setStatus('Prêt · Double-cliquez sur le canvas pour commencer');
+            }
+          }
+
+          // ─── Empty state ─────────────────────────────────────────────────
+
+          function updateEmptyState() {
+            emptyState.style.display = cy.nodes().length === 0 ? 'flex' : 'none';
+          }
+
+          // ─── Node styling ────────────────────────────────────────────────
+
+          function updateNodeStyle(node, instability) {
+            const isIsolated = node.degree() === 0;
+            let bg, border, textColor, outline;
+            if (isIsolated) {
+              [bg, border, textColor, outline] = ['#f1f5f9', '#94a3b8', '#475569', '#f1f5f9'];
+            } else if (instability > 0.8) {
+              [bg, border, textColor, outline] = ['#fee2e2', '#fca5a5', '#991b1b', '#fee2e2'];
+            } else if (instability > 0.4) {
+              [bg, border, textColor, outline] = ['#fef9c3', '#fde047', '#854d0e', '#fef9c3'];
+            } else {
+              [bg, border, textColor, outline] = ['#dcfce7', '#86efac', '#166534', '#dcfce7'];
+            }
+            node.style({
+              'background-color': bg,
+              'border-color': border,
+              'border-width': 1.5,
+              'color': textColor,
+              'text-outline-color': outline,
+            });
+          }
+
+          // ─── Cycle detection (Tarjan's SCC) ──────────────────────────────
+
+          function findCycleSCCs() {
+            let idx = 0;
+            const stack = [];
+            const onStack  = new Set();
+            const nodeIdx  = new Map();
+            const lowlink  = new Map();
+            const sccs     = [];
+
+            function visit(id) {
+              nodeIdx.set(id, idx);
+              lowlink.set(id, idx);
+              idx++;
+              stack.push(id);
+              onStack.add(id);
+
+              cy.getElementById(id).outgoers('node').forEach(w => {
+                const wid = w.id();
+                if (!nodeIdx.has(wid)) {
+                  visit(wid);
+                  lowlink.set(id, Math.min(lowlink.get(id), lowlink.get(wid)));
+                } else if (onStack.has(wid)) {
+                  lowlink.set(id, Math.min(lowlink.get(id), nodeIdx.get(wid)));
+                }
+              });
+
+              if (lowlink.get(id) === nodeIdx.get(id)) {
+                const scc = [];
+                let w;
+                do { w = stack.pop(); onStack.delete(w); scc.push(w); } while (w !== id);
+                sccs.push(scc);
+              }
+            }
+
+            cy.nodes().forEach(n => { if (!nodeIdx.has(n.id())) visit(n.id()); });
+            return sccs.filter(scc => scc.length > 1);
+          }
+
+          // ─── Instability calculation ─────────────────────────────────────
+
+          function calculateInstability() {
+            // 1. Instability values + node colors (skip group containers)
+            cy.nodes().forEach((node) => {
+              if (node.isParent()) return;
+              const out = node.outgoers().length;
+              const inn = node.incomers().length;
+              const instability = out + inn === 0 ? 0 : out / (out + inn);
+              node.data('instability', instability);
+              updateNodeStyle(node, instability);
+            });
+
+            // 2. Cycle detection
+            const cycleSCCs = findCycleSCCs();
+            const cycleNodeIds = new Set(cycleSCCs.flat());
+            // Map nodeId → scc index for fast edge lookup
+            const nodeScc = new Map();
+            cycleSCCs.forEach((scc, i) => scc.forEach(id => nodeScc.set(id, i)));
+
+            // 3. Dashed border on cycle nodes
+            cy.nodes().forEach(node => {
+              node.style('border-style', cycleNodeIds.has(node.id()) ? 'dashed' : 'solid');
+            });
+
+            // 4. Edge colors: cycle (orange dashed) > instability violation (pink)
+            cy.edges().forEach((edge) => {
+              const srcId = edge.source().id();
+              const tgtId = edge.target().id();
+              const isCycle = nodeScc.has(srcId) && nodeScc.get(srcId) === nodeScc.get(tgtId);
+
+              if (isCycle) {
+                edge.style({
+                  'line-color': '#f97316',
+                  'target-arrow-color': '#f97316',
+                  'line-style': 'dashed',
+                  width: 2.5,
+                });
+              } else {
+                const s = edge.source().data('instability');
+                const t = edge.target().data('instability');
+                const isUnstable = s < t;
+                edge.style({
+                  'line-color': isUnstable ? '#fca5a5' : '#94a3b8',
+                  'target-arrow-color': isUnstable ? '#fca5a5' : '#94a3b8',
+                  'line-style': 'solid',
+                  width: isUnstable ? 2.5 : 2,
+                });
+              }
+            });
+
+            // 5. Re-apply group selection highlight (overrides instability border)
+            applyGroupSelectionStyles();
+          }
+
+          // ─── Edge helpers ────────────────────────────────────────────────
+
+          function edgeExists(sourceNode, targetNode) {
+            return cy.edges().some(
+              (e) => e.data('source') === sourceNode.id() && e.data('target') === targetNode.id()
+            );
+          }
+
+          // ─── Group selection ─────────────────────────────────────────────
+
+          let groupSelection = new Set();
+          let groupCounter   = 1;
+
+          function updateGroupButton() {
+            const btn  = document.getElementById('btn-group');
+            const span = document.getElementById('btn-group-text');
+            const n    = groupSelection.size;
+            btn.disabled    = n < 2;
+            btn.style.opacity = n >= 2 ? '1' : '0.4';
+            span.textContent  = n >= 2 ? `Grouper (${n})` : 'Grouper';
+          }
+
+          function applyGroupSelectionStyles() {
+            groupSelection.forEach(id => {
+              const n = cy.getElementById(id);
+              if (n.length && (!firstNode || n.id() !== firstNode.id())) {
+                n.style({ 'border-color': '#8b5cf6', 'border-width': 2.5, 'border-style': 'solid' });
+              }
+            });
+          }
+
+          function clearGroupSelection() {
+            groupSelection.clear();
+            calculateInstability();
+            updateGroupButton();
+          }
+
+          function toggleInGroupSelection(node) {
+            const id = node.id();
+            if (groupSelection.has(id)) groupSelection.delete(id);
+            else groupSelection.add(id);
+            calculateInstability();
+            updateGroupButton();
+          }
+
+          function groupSelectedNodes() {
+            if (groupSelection.size < 2) return;
+            const gid = `Composant ${groupCounter++}`;
+            cy.add({ data: { id: gid, isGroup: true } });
+            groupSelection.forEach(id => {
+              const n = cy.getElementById(id);
+              if (n.length) n.move({ parent: gid });
+            });
+            clearGroupSelection();
+            clearNodeSelection();
+            const group = cy.getElementById(gid);
+            setSelectedNode(group);
+            input.focus();
+            input.select();
+            scheduleAutoSave();
+          }
+
+          function ungroupNode(node) {
+            if (!node || !node.isParent()) return;
+            node.children().forEach(child => child.move({ parent: null }));
+            cy.remove(node);
+            clearNodeSelection();
+            calculateInstability();
+            updateEmptyState();
+            scheduleAutoSave();
+          }
+
+          // ─── Selection management ─────────────────────────────────────────
+
+          let firstNode = null;
+
+          function getSelectedNode() { return firstNode; }
+
+          function clearNodeSelection() {
+            if (firstNode) {
+              if (firstNode.isParent()) firstNode.removeStyle();
+              else calculateInstability();
+              firstNode = null;
+            }
+            input.value = '';
+            input.disabled = true;
+            inputHint.classList.add('hidden');
+            document.getElementById('btn-ungroup').style.display = 'none';
+            updateStatus();
+          }
+
+          function setSelectedNode(node) {
+            if (firstNode && firstNode.id() !== node.id()) {
+              if (firstNode.isParent()) firstNode.removeStyle();
+              else calculateInstability();
+            }
+            firstNode = node;
+            if (node.isParent()) {
+              node.style({ 'border-color': '#3b82f6', 'border-width': 3, 'border-style': 'solid' });
+            } else {
+              node.style({
+                'background-color': '#eff6ff',
+                'border-color': '#60a5fa',
+                'border-width': 2,
+                'border-style': 'solid',
+                'color': '#1e40af',
+                'text-outline-color': '#eff6ff',
+              });
+            }
+            input.value = node.data('id');
+            input.disabled = false;
+            inputHint.classList.remove('hidden');
+            document.getElementById('btn-ungroup').style.display = node.isParent() ? '' : 'none';
+            updateStatus();
+          }
+
+          // ─── Tooltip ─────────────────────────────────────────────────────
+
+          cy.on('mouseover', 'node', (evt) => {
+            const node = evt.target;
+            const bb = node.renderedBoundingBox();
+            if (node.isParent()) {
+              const n = node.children().length;
+              tooltip.textContent = `${n} nœud${n > 1 ? 's' : ''}`;
+            } else {
+              const inst = node.data('instability') || 0;
+              tooltip.textContent = `Instabilité : ${(inst * 100).toFixed(0)}%`;
+            }
+            tooltip.style.left = (bb.x2 + 8) + 'px';
+            tooltip.style.top  = bb.y1 + 'px';
+            tooltip.style.display = 'block';
+          });
+          cy.on('mouseout', 'node', () => { tooltip.style.display = 'none'; });
+
+          // ─── Auto-save ───────────────────────────────────────────────────
+
+          let saveDebounce;
+          function scheduleAutoSave() {
+            clearTimeout(saveDebounce);
+            saveDebounce = setTimeout(() => saveGraph(false), 800);
+          }
+
+          function saveGraph(showFeedback = true) {
+            const data = {
+              // Parents first so children can reference them on load
+              nodes: [
+                ...cy.nodes().filter(n => n.isParent()).map(n => ({
+                  data: { id: n.data('id'), isGroup: true }
+                })),
+                ...cy.nodes().filter(n => !n.isParent()).map(n => ({
+                  data: {
+                    id: n.data('id'),
+                    instability: n.data('instability') || 0,
+                    ...(n.data('parent') ? { parent: n.data('parent') } : {}),
+                  },
+                  position: n.position()
+                })),
+              ],
+              edges: cy.edges().map((e) => ({
+                data: { source: e.data('source'), target: e.data('target') }
+              })),
+              nodeCounter,
+              groupCounter,
+            };
+            localStorage.setItem('instability-graph', JSON.stringify(data));
+            if (showFeedback) {
+              setStatusTemp('✓ Graphe sauvegardé', 'success');
+            }
+          }
+
+          function loadGraph() {
+            const saved = localStorage.getItem('instability-graph');
+            if (!saved) {
+              setStatusTemp('Aucune sauvegarde trouvée');
+              return;
+            }
+            try {
+              const data = JSON.parse(saved);
+              cy.elements().remove();
+              clearNodeSelection();
+              if (data.nodes.length > 0) {
+                cy.add(data.nodes);
+                cy.add(data.edges);
+              }
+              nodeCounter  = data.nodeCounter  || 1;
+              groupCounter = data.groupCounter || 1;
+              calculateInstability();
+              updateEmptyState();
+              if (cy.nodes().length > 0) cy.fit(undefined, 40);
+              setStatusTemp(`✓ Restauré (${cy.nodes().filter(n => !n.isParent()).length} nœuds)`, 'success');
+            } catch {
+              setStatusTemp('Erreur lors du chargement');
+            }
+          }
+
+          function autoLoadOnStart() {
+            const saved = localStorage.getItem('instability-graph');
+            if (!saved) return;
+            try {
+              const data = JSON.parse(saved);
+              if (data.nodes && data.nodes.length > 0) {
+                cy.add(data.nodes);
+                cy.add(data.edges);
+                nodeCounter  = data.nodeCounter  || 1;
+                groupCounter = data.groupCounter || 1;
+                calculateInstability();
+                updateEmptyState();
+                cy.fit(undefined, 40);
+                setStatus(`Graphe restauré (${cy.nodes().filter(n => !n.isParent()).length} nœuds)`);
+              }
+            } catch { /* ignore */ }
+          }
+
+          // ─── Events ──────────────────────────────────────────────────────
+
+          let nodeCounter = 1;
+
+          const addNodeAt = (pos) => {
+            const id = `Node ${nodeCounter++}`;
+            const node = cy.add({ data: { id, instability: 0 }, position: pos });
+            calculateInstability();
+            updateEmptyState();
+            setSelectedNode(node);
+            input.focus();
+            input.select();
+            scheduleAutoSave();
+          };
+
+          // Left click → select (shift+click → toggle group selection)
+          cy.on('tap', 'node', (evt) => {
+            if (evt.originalEvent && evt.originalEvent.shiftKey) {
+              if (!evt.target.isParent()) toggleInGroupSelection(evt.target);
+              return;
+            }
+            setSelectedNode(evt.target);
+          });
+
+          // Right click on node → create edge from selected
+          cy.on('cxttap', 'node', (evt) => {
+            const source = getSelectedNode();
+            const target = evt.target;
+            if (source && source.id() !== target.id() && !edgeExists(source, target)) {
+              cy.add({ group: 'edges', data: { source: source.id(), target: target.id() } });
+              calculateInstability();
+              scheduleAutoSave();
+              setStatusTemp(`Connexion créée : ${source.data('id')} → ${target.data('id')}`, 'success');
+            }
+          });
+
+          // Right click on background → deselect everything
+          cy.on('cxttap', (evt) => {
+            if (evt.target === cy) { clearNodeSelection(); clearGroupSelection(); }
+          });
+
+          // Right click on edge → delete
+          cy.on('cxttap', 'edge', (evt) => {
+            cy.remove(evt.target);
+            calculateInstability();
+            updateEmptyState();
+            scheduleAutoSave();
+          });
+
+          // Double click → add node (dbltap is the normalized event for both desktop and mobile)
+          // Double-clicking inside a group adds the node to that group
+          cy.on('dbltap', (evt) => {
+            if (evt.target === cy) {
+              addNodeAt(evt.position);
+            } else if (evt.target.isParent()) {
+              const id = `Node ${nodeCounter++}`;
+              const node = cy.add({ data: { id, instability: 0, parent: evt.target.id() }, position: evt.position });
+              calculateInstability();
+              updateEmptyState();
+              setSelectedNode(node);
+              input.focus();
+              input.select();
+              scheduleAutoSave();
+            }
+          });
+
+          // Auto-save on drag
+          cy.on('dragfree', 'node', scheduleAutoSave);
+
+          // Keyboard
+          document.addEventListener('keydown', (evt) => {
+            const node = getSelectedNode();
+
+            // Ctrl+G: group selected nodes
+            if ((evt.ctrlKey || evt.metaKey) && evt.key === 'g' && !evt.shiftKey) {
+              evt.preventDefault();
+              groupSelectedNodes();
+              return;
+            }
+
+            // Delete / Backspace: only when input is NOT focused
+            if ((evt.key === 'Delete' || evt.key === 'Backspace') && node && document.activeElement !== input) {
+              if (node.isParent()) {
+                ungroupNode(node);
+              } else {
+                cy.remove(node);
+                clearNodeSelection();
+                calculateInstability();
+                updateEmptyState();
+                scheduleAutoSave();
+              }
+              return;
+            }
+
+            // Escape: deselect everything
+            if (evt.key === 'Escape') {
+              if (document.activeElement === input) input.blur();
+              clearNodeSelection();
+              clearGroupSelection();
+            }
+          });
+
+          // Input: live rename
+          input.addEventListener('input', (e) => {
+            const node = getSelectedNode();
+            if (node) {
+              node.data('id', e.target.value);
+              node.style('label', e.target.value);
+            }
+          });
+
+          // Input: Enter → confirm, Escape → deselect
+          input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+              input.blur();
+              clearNodeSelection();
+              calculateInstability();
+              scheduleAutoSave();
+            } else if (e.key === 'Escape') {
+              input.blur();
+              clearNodeSelection();
+            }
+          });
+
+          // ─── Toolbar buttons ─────────────────────────────────────────────
+
+          document.getElementById('btn-add-node').addEventListener('click', () => {
+            const ext = cy.extent();
+            addNodeAt({ x: (ext.x1 + ext.x2) / 2, y: (ext.y1 + ext.y2) / 2 });
+          });
+
+          document.getElementById('btn-fit').addEventListener('click', () => {
+            if (cy.nodes().length > 0) cy.fit(undefined, 40);
+          });
+
+          document.getElementById('btn-group').addEventListener('click', groupSelectedNodes);
+          document.getElementById('btn-ungroup').addEventListener('click', () => ungroupNode(getSelectedNode()));
+
+          document.getElementById('btn-save').addEventListener('click', () => saveGraph(true));
+
+          document.getElementById('btn-load').addEventListener('click', loadGraph);
+
+          document.getElementById('btn-clear').addEventListener('click', () => {
+            if (cy.nodes().length === 0) return;
+            if (!confirm('Effacer tout le graphe ?')) return;
+            cy.elements().remove();
+            clearNodeSelection();
+            updateEmptyState();
+            localStorage.removeItem('instability-graph');
+            setStatus('Graphe effacé');
+          });
+
+          // ─── Init ────────────────────────────────────────────────────────
+
+          updateEmptyState();
+          updateGroupButton();
+          autoLoadOnStart();
+          updateStatus();
+        });
+
+        document.addEventListener('keydown', e => {
+          if (e.key === 'Escape') document.getElementById('learn-modal').classList.remove('open');
+        });
+      })();
+    </script>
+
+    <!-- Learn More Modal -->
+    <div id="learn-modal" role="dialog" aria-modal="true" aria-labelledby="learn-modal-title"
+         onclick="if(event.target===this)this.classList.remove('open')">
+      <div id="learn-modal-box">
+
+        <!-- Header -->
+        <div class="flex items-center justify-between px-7 py-5 border-b border-slate-100">
+          <div>
+            <h2 id="learn-modal-title" class="text-lg font-semibold text-slate-900 tracking-tight">Stable Dependencies Principle</h2>
+            <p class="text-xs text-slate-400 mt-0.5">Comprendre l'instabilité et les dépendances stables</p>
+          </div>
+          <button onclick="document.getElementById('learn-modal').classList.remove('open')"
+            class="text-slate-400 hover:text-slate-700 transition-colors rounded-lg p-1.5 hover:bg-slate-100">
+            <svg viewBox="0 0 20 20" fill="currentColor" class="w-5 h-5"><path d="M6.28 5.22a.75.75 0 0 0-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 1 0 1.06 1.06L10 11.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L11.06 10l3.72-3.72a.75.75 0 0 0-1.06-1.06L10 8.94 6.28 5.22Z"/></svg>
+          </button>
+        </div>
+
+        <!-- Section 1 : L'instabilité -->
+        <div class="learn-section">
+          <span class="learn-tag" style="background:#eff6ff;color:#3b82f6;">Concept clé</span>
+          <h3 class="text-sm font-semibold text-slate-800 mb-1">Qu'est-ce que l'instabilité ?</h3>
+          <p class="text-sm text-slate-500 leading-relaxed mb-4">L'instabilité mesure à quel point un composant est <strong class="text-slate-700">susceptible de changer</strong>. Elle se calcule à partir des dépendances entrantes et sortantes.</p>
+          <div class="bg-slate-50 rounded-xl p-4 flex flex-col items-center gap-3">
+            <div class="flex items-center gap-6 text-xs text-slate-500 font-mono">
+              <div class="text-center">
+                <div class="font-semibold text-slate-700 text-sm mb-1">I =</div>
+              </div>
+              <div class="text-center">
+                <div class="border-b border-slate-400 pb-1 mb-1 px-2 text-slate-600 font-medium">Fan-out (dépendances sortantes)</div>
+                <div class="px-2 text-slate-600 font-medium">Fan-out + Fan-in (entrantes)</div>
+              </div>
+            </div>
+            <div class="flex gap-6 mt-1">
+              <div class="text-center">
+                <div class="w-14 h-14 rounded-full flex items-center justify-center text-lg font-bold border-2 border-green-400 bg-green-50 text-green-700">0</div>
+                <div class="text-xs text-slate-500 mt-1.5 font-medium">Très stable<br/><span class="text-slate-400 font-normal">beaucoup de fan-in</span></div>
+              </div>
+              <div class="text-center">
+                <div class="w-14 h-14 rounded-full flex items-center justify-center text-lg font-bold border-2 border-yellow-400 bg-yellow-50 text-yellow-700">0.5</div>
+                <div class="text-xs text-slate-500 mt-1.5 font-medium">Intermédiaire<br/><span class="text-slate-400 font-normal">équilibré</span></div>
+              </div>
+              <div class="text-center">
+                <div class="w-14 h-14 rounded-full flex items-center justify-center text-lg font-bold border-2 border-red-400 bg-red-50 text-red-700">1</div>
+                <div class="text-xs text-slate-500 mt-1.5 font-medium">Très instable<br/><span class="text-slate-400 font-normal">aucun fan-in</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Section 2 : La cascade d'instabilité -->
+        <div class="learn-section">
+          <span class="learn-tag" style="background:#fff7ed;color:#f97316;">Danger</span>
+          <h3 class="text-sm font-semibold text-slate-800 mb-1">La cascade de changements</h3>
+          <p class="text-sm text-slate-500 leading-relaxed mb-4">Plus un composant a de dépendances sortantes, plus il est <em>sensible aux changements</em> de ses dépendances. Un composant instable qui dépend d'autres instables crée une <strong class="text-slate-700">cascade de fragilité</strong>.</p>
+          <!-- Diagram: cascade -->
+          <div class="bg-slate-50 rounded-xl p-5 overflow-x-auto">
+            <svg viewBox="0 0 560 110" class="w-full" style="min-width:400px">
+              <!-- Node A -->
+              <rect x="10" y="35" width="90" height="38" rx="8" fill="#dcfce7" stroke="#4ade80" stroke-width="1.5"/>
+              <text x="55" y="51" text-anchor="middle" font-size="11" font-weight="600" fill="#166534">Auth</text>
+              <text x="55" y="65" text-anchor="middle" font-size="9.5" fill="#15803d">I = 0.1</text>
+              <!-- Arrow A→B -->
+              <line x1="100" y1="54" x2="130" y2="54" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arr-grey)"/>
+              <!-- Node B -->
+              <rect x="130" y="35" width="90" height="38" rx="8" fill="#fef9c3" stroke="#facc15" stroke-width="1.5"/>
+              <text x="175" y="51" text-anchor="middle" font-size="11" font-weight="600" fill="#854d0e">UserService</text>
+              <text x="175" y="65" text-anchor="middle" font-size="9.5" fill="#a16207">I = 0.5</text>
+              <!-- Arrow B→C -->
+              <line x1="220" y1="54" x2="250" y2="54" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arr-grey)"/>
+              <!-- Node C -->
+              <rect x="250" y="35" width="90" height="38" rx="8" fill="#fee2e2" stroke="#fca5a5" stroke-width="1.5"/>
+              <text x="295" y="51" text-anchor="middle" font-size="11" font-weight="600" fill="#991b1b">Formatter</text>
+              <text x="295" y="65" text-anchor="middle" font-size="9.5" fill="#dc2626">I = 0.9</text>
+              <!-- Arrow C→D -->
+              <line x1="340" y1="54" x2="370" y2="54" stroke="#fca5a5" stroke-width="1.5" marker-end="url(#arr-red)"/>
+              <!-- Node D -->
+              <rect x="370" y="35" width="90" height="38" rx="8" fill="#fee2e2" stroke="#f87171" stroke-width="2"/>
+              <text x="415" y="51" text-anchor="middle" font-size="11" font-weight="600" fill="#991b1b">Utils</text>
+              <text x="415" y="65" text-anchor="middle" font-size="9.5" fill="#dc2626">I = 1.0</text>
+              <!-- Flash icon for cascade -->
+              <text x="480" y="58" font-size="22" text-anchor="middle">⚡</text>
+              <text x="525" y="48" font-size="9" fill="#ef4444" font-weight="600" text-anchor="middle">change ici</text>
+              <text x="525" y="60" font-size="9" fill="#ef4444" text-anchor="middle">→ cascade</text>
+              <text x="525" y="72" font-size="9" fill="#ef4444" text-anchor="middle">vers Auth</text>
+              <defs>
+                <marker id="arr-grey" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+                  <path d="M0,0 L0,6 L8,3 z" fill="#94a3b8"/>
+                </marker>
+                <marker id="arr-red" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+                  <path d="M0,0 L0,6 L8,3 z" fill="#fca5a5"/>
+                </marker>
+              </defs>
+            </svg>
+            <p class="text-xs text-slate-400 text-center mt-2">Auth (stable) dépend d'une chaîne qui mène à Utils (instable) — une modification de Utils peut se propager jusqu'à Auth.</p>
+          </div>
+        </div>
+
+        <!-- Section 3 : Le principe des dépendances stables -->
+        <div class="learn-section">
+          <span class="learn-tag" style="background:#f0fdf4;color:#16a34a;">Règle</span>
+          <h3 class="text-sm font-semibold text-slate-800 mb-1">Le Stable Dependencies Principle</h3>
+          <p class="text-sm text-slate-500 leading-relaxed mb-4">Un composant <strong class="text-slate-700">ne doit dépendre que de composants plus stables que lui</strong>. Les dépendances doivent aller dans le sens de la stabilité croissante.</p>
+          <!-- Diagram: SDP -->
+          <div class="bg-slate-50 rounded-xl p-5 overflow-x-auto">
+            <svg viewBox="0 0 520 140" class="w-full" style="min-width:380px">
+              <!-- GOOD side -->
+              <text x="100" y="16" text-anchor="middle" font-size="10" font-weight="700" fill="#16a34a">✓ CORRECT</text>
+              <rect x="20" y="24" width="76" height="34" rx="7" fill="#fee2e2" stroke="#fca5a5" stroke-width="1.5"/>
+              <text x="58" y="37" text-anchor="middle" font-size="10" font-weight="600" fill="#991b1b">App</text>
+              <text x="58" y="50" text-anchor="middle" font-size="8.5" fill="#dc2626">I = 0.9</text>
+              <line x1="96" y1="41" x2="118" y2="41" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arr-g1)"/>
+              <rect x="118" y="24" width="76" height="34" rx="7" fill="#fef9c3" stroke="#facc15" stroke-width="1.5"/>
+              <text x="156" y="37" text-anchor="middle" font-size="10" font-weight="600" fill="#854d0e">Service</text>
+              <text x="156" y="50" text-anchor="middle" font-size="8.5" fill="#a16207">I = 0.5</text>
+              <line x1="194" y1="41" x2="216" y2="41" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arr-g1)"/>
+              <rect x="216" y="24" width="76" height="34" rx="7" fill="#dcfce7" stroke="#4ade80" stroke-width="1.5"/>
+              <text x="254" y="37" text-anchor="middle" font-size="10" font-weight="600" fill="#166534">Core</text>
+              <text x="254" y="50" text-anchor="middle" font-size="8.5" fill="#15803d">I = 0.1</text>
+              <text x="150" y="90" text-anchor="middle" font-size="9" fill="#64748b">Instable → Intermédiaire → Stable</text>
+              <text x="150" y="105" text-anchor="middle" font-size="9" fill="#94a3b8">les dépendances suivent le gradient de stabilité</text>
+              <!-- BAD side -->
+              <text x="420" y="16" text-anchor="middle" font-size="10" font-weight="700" fill="#ef4444">✗ VIOLATION</text>
+              <rect x="340" y="24" width="76" height="34" rx="7" fill="#dcfce7" stroke="#4ade80" stroke-width="2"/>
+              <text x="378" y="37" text-anchor="middle" font-size="10" font-weight="600" fill="#166534">Core</text>
+              <text x="378" y="50" text-anchor="middle" font-size="8.5" fill="#15803d">I = 0.1</text>
+              <!-- violation arrow (pink) -->
+              <line x1="416" y1="41" x2="440" y2="41" stroke="#f43f5e" stroke-width="2" stroke-dasharray="4 2" marker-end="url(#arr-pink)"/>
+              <rect x="440" y="24" width="76" height="34" rx="7" fill="#fee2e2" stroke="#f87171" stroke-width="2"/>
+              <text x="478" y="37" text-anchor="middle" font-size="10" font-weight="600" fill="#991b1b">Utils</text>
+              <text x="478" y="50" text-anchor="middle" font-size="8.5" fill="#dc2626">I = 1.0</text>
+              <text x="420" y="90" text-anchor="middle" font-size="9" fill="#f43f5e" font-weight="500">Stable → Instable</text>
+              <text x="420" y="105" text-anchor="middle" font-size="9" fill="#94a3b8">Core devient fragile à tout changement de Utils</text>
+              <defs>
+                <marker id="arr-g1" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+                  <path d="M0,0 L0,6 L8,3 z" fill="#94a3b8"/>
+                </marker>
+                <marker id="arr-pink" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+                  <path d="M0,0 L0,6 L8,3 z" fill="#f43f5e"/>
+                </marker>
+              </defs>
+            </svg>
+          </div>
+        </div>
+
+        <!-- Section 4 : Les cycles -->
+        <div class="learn-section">
+          <span class="learn-tag" style="background:#fdf4ff;color:#a855f7;">Danger critique</span>
+          <h3 class="text-sm font-semibold text-slate-800 mb-1">Le danger des cycles de dépendances</h3>
+          <p class="text-sm text-slate-500 leading-relaxed mb-4">Un cycle crée un <strong class="text-slate-700">couplage bidirectionnel</strong> : les composants deviennent indissociables. Modifier l'un force à recompiler ou retester tous les autres. Les cycles rendent les tests unitaires impossibles et la compréhension du code très difficile.</p>
+          <div class="bg-slate-50 rounded-xl p-5 overflow-x-auto">
+            <svg viewBox="0 0 460 140" class="w-full" style="min-width:340px">
+              <!-- Cycle diagram -->
+              <!-- Node A -->
+              <rect x="60" y="20" width="80" height="34" rx="7" fill="#fdf4ff" stroke="#c084fc" stroke-width="2"/>
+              <text x="100" y="33" text-anchor="middle" font-size="10" font-weight="600" fill="#7e22ce">OrderService</text>
+              <text x="100" y="46" text-anchor="middle" font-size="8.5" fill="#9333ea">I = ??</text>
+              <!-- Node B -->
+              <rect x="220" y="20" width="80" height="34" rx="7" fill="#fdf4ff" stroke="#c084fc" stroke-width="2"/>
+              <text x="260" y="33" text-anchor="middle" font-size="10" font-weight="600" fill="#7e22ce">UserService</text>
+              <text x="260" y="46" text-anchor="middle" font-size="8.5" fill="#9333ea">I = ??</text>
+              <!-- Node C -->
+              <rect x="140" y="88" width="80" height="34" rx="7" fill="#fdf4ff" stroke="#c084fc" stroke-width="2"/>
+              <text x="180" y="101" text-anchor="middle" font-size="10" font-weight="600" fill="#7e22ce">PayService</text>
+              <text x="180" y="114" text-anchor="middle" font-size="8.5" fill="#9333ea">I = ??</text>
+              <!-- Arrows cycle -->
+              <path d="M140 30 L220 30" stroke="#a855f7" stroke-width="1.5" fill="none" marker-end="url(#arr-purple)"/>
+              <path d="M240 54 L200 88" stroke="#a855f7" stroke-width="1.5" fill="none" marker-end="url(#arr-purple)"/>
+              <path d="M160 88 L120 54" stroke="#a855f7" stroke-width="1.5" fill="none" marker-end="url(#arr-purple)"/>
+              <!-- Cycle label center -->
+              <text x="180" y="62" text-anchor="middle" font-size="20">🔁</text>
+              <!-- Right: consequences -->
+              <line x1="320" y1="20" x2="320" y2="120" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="4 2"/>
+              <text x="345" y="40" font-size="9.5" fill="#64748b" font-weight="600">Conséquences :</text>
+              <text x="345" y="57" font-size="9" fill="#94a3b8">• Instabilité incalculable</text>
+              <text x="345" y="72" font-size="9" fill="#94a3b8">• Tests unitaires impossibles</text>
+              <text x="345" y="87" font-size="9" fill="#94a3b8">• Recompilation en cascade</text>
+              <text x="345" y="102" font-size="9" fill="#94a3b8">• Couplage fort implicite</text>
+              <defs>
+                <marker id="arr-purple" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+                  <path d="M0,0 L0,6 L8,3 z" fill="#a855f7"/>
+                </marker>
+              </defs>
+            </svg>
+            <p class="text-xs text-slate-400 text-center mt-2">Les trois composants forment un cycle — ils constituent en réalité <strong class="text-slate-500">un seul composant</strong> impossible à découpler.</p>
+          </div>
+        </div>
+
+        <!-- Footer -->
+        <div class="px-7 py-4 flex items-center justify-between bg-slate-50 rounded-b-2xl border-t border-slate-100">
+          <p class="text-xs text-slate-400">Basé sur les principes SOLID de Robert C. Martin (Uncle Bob)</p>
+          <button onclick="document.getElementById('learn-modal').classList.remove('open')"
+            class="text-xs font-medium text-indigo-600 hover:text-indigo-800 transition-colors">
+            Fermer
+          </button>
+        </div>
+      </div>
+    </div>
+
+  </body>
+</html>
